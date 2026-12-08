@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+	<title>Cube editor</title>
+	<style>
+		html, body { margin: 0; height: 100%; overflow: hidden; background: #fff; }
+		canvas {
+			position: fixed; inset: 0; width: 100%; height: 100%;
+			touch-action: none; user-select: none; -webkit-user-select: none;
+		}
+	</style>
+</head>
+<body>
+	<script type="module">
+		import "./vendor/gamma.min.js"
+
+		// Gamma makes the canvas and defines its API as globals. Default flags, plus MSAA for the
+		// cube's diagonal edges
+		Gamma(undefined, globalThis, Gamma.STENCIL | Gamma.ALPHA_CHANNEL | Gamma.PREMULTIPLIED_ALPHA | Gamma.AUTO_CLEAR_BUFFER | Gamma.MSAA)
+		document.body.append(canvas)
+		Gamma.font(globalThis)
+		Gamma.input(globalThis)
+		Gamma.gui(globalThis)
+
+		await import("./main.js")
+	</script>
+</body>
+</html>
