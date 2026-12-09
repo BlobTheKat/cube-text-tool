@@ -118,12 +118,12 @@ try {
 	}
 } catch {}
 
-// Draws the image over `b` (the cube's bounds) wherever the stencil is set, and unsets it there
+// Draws the image over `b` (the cube's bounds) wherever the stencil is set
 function drawImage(c, b){
 	const {w, h} = image, k = max(b.w / w, b.h / h) // cover
 	const ic = c.sub()
 	ic.shader = null
-	ic.mask = RGBA | IF_SET | UNSET
+	ic.mask = RGBA | IF_SET
 	ic.drawRect(b.cx - w * k / 2, b.cy - h * k / 2, w * k, h * k, image.tex)
 }
 
@@ -244,7 +244,7 @@ for(const [i, face] of faces.entries()){
 	// The caret and selection are drawn here, in face units, rather than inside the stretched text
 	field.drawCursor = null
 	field.selector = null
-	// In this Gamma build plain Tab calls tabCb only with shiftTab set (the reverse of its docs)
+	// Plain Tab goes to the next face, rather than inserting a tab
 	field.shiftTab = true
 	field.tabCb = () => { faces[(i + 1) % faces.length].field.focus = true }
 	field.value = load(`cube.face.${i}`) ?? DEFAULTS.texts[i]
@@ -296,20 +296,26 @@ function drawCube(c, input, live){
 		f.shader = null
 		return f
 	})
-	// The fills, marking the cube's silhouette in the stencil for the image
+	// The fills, marking the cube's silhouette in the stencil for the image and shading
 	for(const f of planes){
-		f.mask = image ? RGBA | SET : RGBA
+		f.mask = RGBA | SET
 		f.drawRect(-SEAM, -SEAM, 1 + 2 * SEAM, 1 + 2 * SEAM, colors.cube)
 		f.mask = RGBA
 	}
 	if(image) drawImage(c, viewBounds())
+	// Shading: the full amount over the colour or image, under the text. Each face unsets the stencil
+	// as it goes, so where faces overlap along a seam only the first one darkens it. Drawn even when
+	// it's 0, to leave the stencil clear
 	for(const [k, face] of faces.entries()){
 		const f = planes[k]
-		// Shading: the full amount over the colour or image, under the text. The text is shaded
-		// through its own colour, by much less
-		const shade = writeShade(face.shade, face.out)
-		if(shade.w > 0) f.drawRect(-SEAM, -SEAM, 1 + 2 * SEAM, 1 + 2 * SEAM, shade)
-		const lit = 1 - shade.w * TEXT_SHADING, tc = face.textColor
+		f.mask = RGBA | IF_SET | UNSET
+		f.drawRect(-SEAM, -SEAM, 1 + 2 * SEAM, 1 + 2 * SEAM, writeShade(face.shade, face.out))
+		f.mask = RGBA
+	}
+	for(const [k, face] of faces.entries()){
+		const f = planes[k]
+		// The text is shaded through its own colour, by much less
+		const lit = 1 - face.shade.w * TEXT_SHADING, tc = face.textColor
 		tc.x = colors.text.x * lit; tc.y = colors.text.y * lit; tc.z = colors.text.z * lit; tc.w = 1
 		if(!face.lines) continue
 		// The field's box: inset by the margin less half a gap, since each line keeps half a gap
@@ -579,12 +585,6 @@ function frame(){
 
 	// Keep each hex field showing its colour once it's no longer being edited
 	for(const r of rows) if(!r.field.focus && r.field.value != hex[r.key]) r.field.value = hex[r.key]
-	// A field that loses focus through `focus = false` or another field taking focus isn't rebuilt in
-	// this Gamma build, so its caret stays drawn: re-selecting its selection rebuilds it
-	for(const f of allFields){
-		if(f.wasFocused && !f.focus) f.select(f.sel0, f.sel1)
-		f.wasFocused = f.focus
-	}
 
 	const ps = min(1, (w - 1) / PANEL_W), panelH = PANEL_H * ps
 	const hintH = 3

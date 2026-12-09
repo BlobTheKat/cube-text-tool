@@ -447,7 +447,7 @@ namespace GammaInstance{
 		 */
 		DEPTH32F,
 		/**
-		 * Stencil texture, can be used by targets' `-1` slot to perform stencil testing. Cannot be used by shaders, cannot perform CPU/GPU read/write operations such `readData()` or `pasteData()`
+		 * Stencil surface, can be used by targets' `-1` slot to perform stencil testing. Not a valid format for regular textures.
 		 */
 		STENCIL,
 		/**
@@ -509,7 +509,7 @@ namespace GammaInstance{
 			 * 
 			 * This method is asynchronous due to how GPUs work: The CPU send commands to the GPU, but for performance reasons, the CPU does not wait for the GPU to finish executing those commands before moving on. This means that if we were to read data back immediately, we would have to wait for the GPU to finish all previous commands, which could be very slow. Instead, we issue a command to copy the surface data to a temporary buffer, then later, when that command has finished executing, we copy that temporary buffer to CPU memory and resolve the promise with that data. Despite this, the data is still guaranteed to be from the time readData() was called (i.e any draw operations issued after readData() will not be reflected in the data returned by the promise)
 			 * 
-			 * Note that reading from the main target (the canvas) is not possible. Instead, draw to a separate Drawable, paste it to the main target, and read from the drawable
+			 * Note that reading from the main target (the canvas) is not possible. Instead, draw to a separate Drawable, paste it to the main target, and read from the drawable. It's also not possible to read from multisampled surfaces (you must copy them to a non-multisampled surface or texture first)
 			 * 
 			 * @param x Left edge of area to copy from, in pixels. Default: 0
 			 * @param y Bottom edge of area to copy from, in pixels. Default: 0
@@ -982,6 +982,23 @@ namespace GammaInstance{
 	}
 	interface Transformable2Dto2D{
 		/**
+		 * Raise this transformation matrix to the power `p`, in-place: `t.pow(2)` is equivalent to `t.transform(t)`, `t.pow(-1)` inverts `t`, and `t.pow(0.5)` gives the matrix that applied twice equals the original (e.g half of a rotation, scale and translation). Fractional powers interpolate a transform smoothly from the identity (`p = 0`) to itself (`p = 1`), e.g for animation
+		 *
+		 * Non-integer powers use the principal branch. Rotations and uniform scales map to rotating by `p` times the angle and scaling by `scale^p`, including half-turns (rotated counter-clockwise if ambiguous). Matrices with no real non-integer power (negative or zero determinant, or a non-rotation with a negative eigenvalue) become all `NaN`
+		 * @param p The power. Any finite number
+		 * @param eps Desired relative accuracy of the result. Default: 1e-15
+		 * @performance This method is CPU-arithmetic and does not allocate. Integers use repeated squaring, rotations/uniform scales are closed-form, other fractional powers take a few square roots followed by a short series
+		 */
+		pow(p: number, eps?: number): void
+		/**
+		 * Calculates the inverse of this matrix, modifying it in-place
+		 * 
+		 * Equivalent to `this.pow(-1)`
+		 * 
+		 * @performance This method is CPU-arithmetic, fast and usually inlined, however a 2x2 matrix inversion is slightly more expensive than a normal transformation as it involves a division
+		 */
+		invert(): void
+		/**
 		 * Transform a point `(x, y)` by the current transformation matrix, returning the transformed point as an object `{x, y}`
 		 * @performance This method is CPU-arithmetic, very fast and usually inlined
 		 */
@@ -1139,7 +1156,7 @@ namespace GammaInstance{
 		transform(matrix: { a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j?: number, k?: number, l?: number }): void
 		/**
 		 * Apply the inverse of a transformation matrix (see `.transform()`). `t.transform(m); t.transformInverse(m)` leaves `t` unchanged
-		 * @performance This method is CPU-arithmetic, fast and usually inlined, however it involves a 3x3 matrix inversion
+		 * @performance This method is CPU-arithmetic, fast and usually inlined, however it involves a 3x3 matrix inversion (the inversion itself is slightly more expensive than a normal transformation as it involves a division)
 		 */
 		transformInverse(a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j?: number, k?: number, l?: number): void
 		transformInverse(matrix: { a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j?: number, k?: number, l?: number }): void
@@ -1295,6 +1312,23 @@ namespace GammaInstance{
 	}
 	interface Transformable3Dto3D{
 		/**
+		 * Raise this transformation matrix to the power `p`, in-place: `t.pow(2)` is equivalent to `t.transform(t)`, `t.pow(-1)` inverts `t`, and `t.pow(0.5)` gives the matrix that applied twice equals the original. Fractional powers interpolate a transform smoothly from the identity (`p = 0`) to itself (`p = 1`); for rotation + uniform scale + translation this is a screw motion
+		 *
+		 * Non-integer powers use the principal branch. Rotations with uniform scale map to rotating by `p` times the angle around the same axis and scaling by `scale^p`, including half-turns. Matrices with no real non-integer power (negative or zero determinant, or a non-rotation with a negative eigenvalue) become all `NaN`
+		 * @param p The power. Any finite number
+		 * @param eps Desired relative accuracy of the result. Default: 1e-15
+		 * @performance This method is CPU-arithmetic and does not allocate. Integers use repeated squaring, rotations/uniform scales are closed-form, other fractional powers take a few matrix square roots (Denman–Beavers) followed by a short series, and are therefore significantly slower
+		 */
+		pow(p: number, eps?: number): void
+		/**
+		 * Calculates the inverse of this matrix, modifying it in-place
+		 * 
+		 * Equivalent to `this.pow(-1)`
+		 * 
+		 * @performance This method is CPU-arithmetic, fast and usually inlined, however a 3x3 matrix inversion is slightly more expensive than a normal transformation as it involves a division
+		 */
+		invert(): void
+		/**
 		 * Transform a point `(x, y, z)` by the current transformation matrix, returning the transformed point as an object `{x, y, z}`
 		 * @performance This method is CPU-arithmetic, very fast and usually inlined
 		 */
@@ -1401,6 +1435,20 @@ namespace GammaInstance{
 		 * ```
 		 */
 		auto(width: number, height: number, msaa?: number, ...formats: (Formats | null)[]): (Texture | Texture.Surface | null)[]
+	/**
+	 * Tell the GPU that the contents of one or more targets are no longer needed, so it can skip loading or storing them. Pending draw operations are flushed first
+	 *
+	 * After this call, the contents of the invalidated targets are undefined until they are fully overwritten (e.g with `.clear()`). Use it on targets whose contents will not be read again, such as a depth buffer at the end of a frame or a target that is about to be cleared. This is mostly a hint, but can save significant memory bandwidth on tile-based GPUs (most mobile devices)
+	 *
+	 * This method is not valid on the main context
+	 * @param id The slot ID, or an array of slot IDs, to invalidate. Slot ID `-1` is the depth/stencil slot (see `.setTarget()`). Default: `0`
+	 * @example
+	 * ```js
+	 * // Done drawing to drw: its color target is kept, but the depth buffer can be discarded
+	 * drw.invalidate(-1)
+	 * ```
+	 */
+	invalidate(id?: number | number[]): void
 		/**
 		 * Free this drawable's resources. Its targets are not deleted. It is invalid to use the drawable (or any of its sub-contexts) beyond this point
 		 */
@@ -1425,7 +1473,7 @@ namespace GammaInstance{
 		 * - `IF_FURTHER` (1024): Only draw content further than the existing depth value
 		 * - `DEPTH_NEVER` (1536): Never draw (equivalent to `IF_CLOSER | IF_FURTHER`), based on depth
 		 * 
-		 * Note that the stencil operations (IF_SET/IF_UNSET/SET/UNSET/FLIP) only have an effect if the drawable has a stencil buffer (i.e a `Formats.STENCIL` or `Formats.DEPTH32F_STENCIL` target in slot `-1`, or, for the main `ctx`, the `Gamma.STENCIL` flag). Otherwise, the stencil value is always treated as 0 and no operations are performed. Likewise, the depth operations (DEPTH/IF_CLOSER/IF_FURTHER) only have an effect with a depth buffer (`Formats.DEPTH32F` or `Formats.DEPTH32F_STENCIL` in slot `-1`)
+		 * Note that the stencil operations (IF_SET/IF_UNSET/SET/UNSET/FLIP) only have an effect if the drawable has a stencil buffer (i.e a `Formats.STENCIL` or `Formats.DEPTH32F_STENCIL` target in slot `-1`, or, for the main `ctx`, the `Gamma.STENCIL` flag). Otherwise, stencil masks are unused and drawing always happens. Likewise, the depth operations (DEPTH/IF_CLOSER/IF_FURTHER) only have an effect with a depth buffer (`Formats.DEPTH32F` or `Formats.DEPTH32F_STENCIL` in slot `-1`)
 		 * 
 		 * By default, all color channels are enabled and no stencil operations are performed (`R | G | B | A`)
 		 * 
