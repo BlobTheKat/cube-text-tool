@@ -415,19 +415,40 @@ function drawButton(p, b, x, y, h = BTN_H){
 	b.target.draw(t, ictx, b.w, h)
 }
 
-// Export starts outside the frame (see exportPNG())
-const startExport = transparent => setTimeout(() => exportPNG(transparent).catch(e => console.error("Export failed", e)))
+// Export starts outside the frame (see renderPNG())
+const startExport = transparent => setTimeout(() => savePNG(transparent).catch(e => console.error("Export failed", e)))
+
+// The clipboard is written from the click itself, with a promise for the image: browsers only allow
+// it in response to a user action. It needs a secure context (https, or localhost)
+let copyTimer = 0
+async function copyImage(){
+	let text = "Copied!"
+	try {
+		const png = new Promise((res, rej) => setTimeout(() => renderPNG(false).then(res, rej)))
+		png.catch(() => {}) // reported through write(), if that gets as far as using it
+		await navigator.clipboard.write([new ClipboardItem({ "image/png": png })])
+	} catch(e) {
+		console.error("Couldn't copy the image", e)
+		text = "Copy failed"
+	}
+	copyButton.text = text
+	clearTimeout(copyTimer)
+	copyTimer = setTimeout(() => { copyButton.text = "Copy image" }, 1500)
+}
+const copyButton = button("Copy image", 8, copyImage)
+
 const snapText = () => `Snap: ${snap ? "on" : "off"}`
+const snapButton = button(snapText(), 6.5, () => {
+	snap = !snap
+	snapButton.text = snapText()
+	store("cube.snap", snap ? "1" : "0")
+})
 const buttons = [
-	button("Save PNG", 9, () => startExport(false)),
-	button("Save transparent PNG", 13.5, () => startExport(true)),
-	button(snapText(), 9, () => {
-		snap = !snap
-		snapButton.text = snapText()
-		store("cube.snap", snap ? "1" : "0")
-	}),
+	button("Save PNG", 7.5, () => startExport(false)),
+	button("Save transparent PNG", 11, () => startExport(true)),
+	copyButton,
+	snapButton,
 ]
-const snapButton = buttons[2]
 const imageButtons = [
 	// Opening the picker from the click keeps the browser's user-activation requirement satisfied
 	button("Choose image…", 9.5, () => filePicker.click()),
@@ -558,7 +579,8 @@ function backgroundPointer(id, ptr){
 
 const exportInput = InputContext()
 
-async function exportPNG(transparent){
+// The cube as a PNG blob
+async function renderPNG(transparent){
 	const b = viewBounds(), m = .04 * max(b.w, b.h)
 	// Drawn at twice the size and scaled down, for smooth edges. A plain texture, since readData()
 	// can't read a multisampled Texture.Surface. Up to 2048 pixels on the long side, less if the GPU
@@ -596,8 +618,12 @@ async function exportPNG(transparent){
 	const cv = new OffscreenCanvas(W, H), c2 = cv.getContext("2d")
 	c2.imageSmoothingQuality = "high"
 	c2.drawImage(big, 0, 0, W, H)
+	return cv.convertToBlob({ type: "image/png" })
+}
+
+async function savePNG(transparent){
 	const name = faces.map(f => f.field.value.split("\n")[0]).join("-").replace(/[^\w-]+/g, "")
-	download(await cv.convertToBlob({ type: "image/png" }), `cube-${name || "export"}${transparent ? "-transparent" : ""}.png`)
+	download(await renderPNG(transparent), `cube-${name || "export"}${transparent ? "-transparent" : ""}.png`)
 }
 
 // ---------------------------------------------------------------- Loop
