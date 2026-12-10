@@ -18,6 +18,10 @@ const font = await (async () => {
 const PAD = font.rangeFactor / 2
 const glyph = cp => font.getChar(cp) ?? font.getChar(-1)
 const CAP = (g => g.y + g.h - PAD)(glyph(0x48)) // cap height, from "H"
+// The smallest box a line is stretched from, so that small characters (. - ") keep a size and place
+// of their own rather than filling the face: as tall as an "x", as wide as an "r"
+const MIN_H = glyph(0x78).h - 2 * PAD, MIN_W = glyph(0x72).w - 2 * PAD
+
 // ---------------------------------------------------------------- State
 
 const PALETTE = ["#DD0000", "#FF6A00", "#FFC400", "#1FA34A", "#0A7CFF", "#5B2BD6", "#E5308A", "#111111", "#808080", "#FFFFFF"]
@@ -208,12 +212,22 @@ function layoutLine(str, L){
 		const g = glyph(ch.codePointAt(0))
 		if(g.tex) gb = min(gb, g.y + PAD), gt = max(gt, g.y + g.h - PAD)
 	}
-	if(gb >= gt) gb = 0, gt = CAP
+	const blank = gb >= gt
+	if(blank) gb = 0, gt = CAP
+	const extraH = MIN_H - (gt - gb)
+	if(extraH > 0){
+		// Add the space where the glyphs leave it between the baseline and cap height: above a ".",
+		// below a quote, on both sides of a "-"
+		gb -= extraH * clamp(gb / (CAP - (gt - gb)), 0, 1)
+		gt = gb + MIN_H
+	}
 	const first = str ? glyph(str.codePointAt(0)) : null
 	const last = str ? glyph([...str].at(-1).codePointAt(0)) : null
 	const total = font.measure(str)
-	const left = first?.tex ? first.x + PAD : 0
-	const right = last?.tex ? total - last.width + last.x + last.w - PAD : total
+	let left = first?.tex ? first.x + PAD : 0
+	let right = last?.tex ? total - last.width + last.x + last.w - PAD : total
+	const extraW = MIN_W - (right - left)
+	if(!blank && extraW > 0) left -= extraW / 2, right += extraW / 2
 	const s = max(L - GAP, 1e-3) / (gt - gb)
 	const st = right - left > 1e-6 ? (1 - 2 * MARGIN) / ((right - left) * s) : 1
 	return { str, start: 0, s, st, left, yOffset: GAP / 2 / s - gb }
