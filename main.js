@@ -22,7 +22,8 @@ const CAP = (g => g.y + g.h - PAD)(glyph(0x48)) // cap height, from "H"
 
 const PALETTE = ["#DD0000", "#FF6A00", "#FFC400", "#1FA34A", "#0A7CFF", "#5B2BD6", "#E5308A", "#111111", "#808080", "#FFFFFF"]
 const DEFAULTS = { colors: { cube: "#DD0000", text: "#FFFFFF", bg: "#FFFFFF" }, texts: ["BLOB", "KAT", "FLARE"] }
-// Settings live in localStorage, one key each: cube.color.<cube|text|bg>, cube.shading, cube.face.<i>
+// Settings live in localStorage, one key each: cube.color.<cube|text|bg>, cube.shading, cube.snap,
+// cube.face.<i>
 const load = key => { try { return localStorage.getItem(key) } catch { return null } }
 const store = (key, value) => { try { localStorage.setItem(key, value) } catch {} }
 
@@ -39,6 +40,7 @@ try {
 
 const savedShading = parseFloat(load("cube.shading"))
 let shading = savedShading >= 0 && savedShading <= 1 ? savedShading : .5 // 0 flat .. 1 strong
+let snap = load("cube.snap") != "0" // whether turning the cube snaps to key angles
 const hex = {}
 for(const k in DEFAULTS.colors) hex[k] = parseHex(load(`cube.color.${k}`) ?? "") ?? DEFAULTS.colors[k]
 const colors = { cube: vec4(), text: vec4(), bg: vec4() }
@@ -133,6 +135,16 @@ function drawImage(c, b){
 // look equal. Dragging the background turns it within the range where the same three faces show
 const ISO_YAW = PI / 4, ISO_PITCH = -atan(1 / SQRT2)
 let yaw = ISO_YAW, pitch = ISO_PITCH
+
+// Angles that turning the cube snaps to: every 15°, and the isometric pitch (its yaw is already one)
+const DEG = PI / 180, SNAP_DIST = 2.5 * DEG
+const YAW_SNAPS = [15, 30, 45, 60, 75].map(a => a * DEG)
+const PITCH_SNAPS = [ISO_PITCH, ...YAW_SNAPS.map(a => -a)]
+function snapAngle(a, snaps){
+	if(!snap) return a
+	const near = snaps.reduce((p, q) => abs(q - a) < abs(p - a) ? q : p)
+	return abs(near - a) <= SNAP_DIST ? near : a
+}
 
 function applyView(v){
 	v.rotateZY(pitch)
@@ -391,11 +403,17 @@ function drawButton(p, b, x, y, h = BTN_H){
 
 // Export starts outside the frame (see exportPNG())
 const startExport = transparent => setTimeout(() => exportPNG(transparent).catch(e => console.error("Export failed", e)))
+const snapText = () => `Snap: ${snap ? "on" : "off"}`
 const buttons = [
 	button("Save PNG", 9, () => startExport(false)),
 	button("Save transparent PNG", 13.5, () => startExport(true)),
-	button("Reset view", 9, () => { yaw = ISO_YAW; pitch = ISO_PITCH }),
+	button(snapText(), 9, () => {
+		snap = !snap
+		snapButton.text = snapText()
+		store("cube.snap", snap ? "1" : "0")
+	}),
 ]
+const snapButton = buttons[2]
 const imageButtons = [
 	// Opening the picker from the click keeps the browser's user-activation requirement satisfied
 	button("Choose image…", 9.5, () => filePicker.click()),
@@ -500,8 +518,8 @@ let drag = null, freshPress = false
 function capturePointer(id, ptr){
 	if(drag?.id == id){
 		if(ptr?.pressed){
-			yaw = clamp(drag.yaw - (ptr.x - drag.x) * PI, .02, PI / 2 - .02)
-			pitch = clamp(drag.pitch + (ptr.y - drag.y) * PI, .02 - PI / 2, -.02)
+			yaw = snapAngle(clamp(drag.yaw - (ptr.x - drag.x) * PI, .02, PI / 2 - .02), YAW_SNAPS)
+			pitch = snapAngle(clamp(drag.pitch + (ptr.y - drag.y) * PI, .02 - PI / 2, -.02), PITCH_SNAPS)
 			ptr.setHint?.(PointerState.GRABBING)
 			return null
 		}
